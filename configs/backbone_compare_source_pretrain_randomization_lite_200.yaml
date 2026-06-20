@@ -1,0 +1,120 @@
+experiment:
+  name: backbone_compare_source_pretrain_randomization_lite_200
+  seed: 42
+data:
+  root_dir: .
+  train_simulate: dataset/train/simulate
+  train_real_labeled: dataset/train/real/label
+  train_real_unlabeled: dataset/train/real/no-label
+  test: dataset/test
+  n_folds: 3
+  n_labeled_per_class: 10
+model:
+  backbone: resnet50
+  num_classes: 4
+  pretrained: true
+  dropout_rate: 0.1
+training:
+  batch_size: 32
+  batch_size_labeled: 8
+  batch_size_unlabeled: 24
+  epochs: 200
+  lr: 0.0001
+  lr_finetune: 1.0e-05
+  optimizer:
+    type: AdamW
+    weight_decay: 0.0001
+    betas:
+    - 0.9
+    - 0.999
+  scheduler:
+    type: cosine
+    eta_min: 1.0e-06
+    T_max: 200
+  early_stopping:
+    enabled: false
+    patience: 15
+    mode: min
+  label_smoothing: 0.1
+  gradient_clip_norm: 1.0
+  num_workers: 4
+  pin_memory: true
+  reproducibility:
+    enabled: true
+    deterministic_algorithms: true
+    warn_only: true
+    cudnn_deterministic: true
+    cudnn_benchmark: false
+    allow_tf32: false
+    disable_persistent_workers: false
+    force_num_workers_zero: false
+    disable_amp: false
+cache:
+  enabled: true
+  root_dir: dataset_cache
+  namespace: source_pretrain_randomization_lite_200
+semi_supervised:
+  confidence_threshold: 0.9
+  ema_alpha: 0.999
+  lambda_source: 1.0
+  lambda_target: 1.0
+  lambda_consistency: 1.0
+  lambda_pseudo: 1.0
+  warmup_epochs: 10
+augmentation:
+  source_only:
+    enabled: true
+    time_shift_ratio: 0.03
+    freq_shift_ratio: 0.0
+    amplitude_scale: 0.08
+    noise_std: 0.01
+  source_signal_randomization_lite:
+    enabled: true
+    lowpass_prob: 0.7
+    max_smoothing_kernel: 9
+    decay_prob: 0.8
+    decay_alpha_min: 0.4
+    decay_alpha_max: 1.2
+    tail_prob: 0.7
+    tail_start_min: 0.45
+    tail_start_max: 0.7
+    tail_scale_min: 0.2
+    tail_scale_max: 0.8
+    drift_prob: 0.6
+    drift_scale: 0.03
+    noise_prob: 0.8
+    noise_std_scale: 0.03
+signal:
+  normalize_method: zscore
+  remove_dc: true
+  wavelet:
+    name: cmor1.5-1.0
+    n_freqs: 224
+    min_freq: 1000
+    max_freq: 30000
+  resize_method: block_max
+  output_size: 224
+  spectrum_type: amplitude
+  to_rgb: true
+amp:
+  enabled: true
+logging:
+  print_freq: 10
+  save_freq: 10
+  tensorboard: false
+evaluation:
+  metrics:
+  - accuracy
+  - macro_precision
+  - macro_recall
+  - macro_f1
+  - weighted_f1
+  save_predictions: true
+  save_prediction_metadata: true
+  confusion_matrix: true
+  boundary_bucketing: true
+class_names:
+- Delamination
+- Void
+- Honeycomb
+- Dense
