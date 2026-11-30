@@ -1,0 +1,201 @@
+# 默认配置文件
+# 冲击回波缺陷识别 - Sim-to-Real 半监督训练
+
+# =============================================================================
+# 实验配置
+# =============================================================================
+experiment:
+  name: "ie_ssl_default"
+  seed: 42
+  description: "冲击回波缺陷识别半监督训练"
+
+# =============================================================================
+# 数据配置
+# =============================================================================
+data:
+  # 数据根目录
+  root_dir: "."  # 相对于项目根目录
+
+  # 数据子目录
+  train_simulate: "dataset/train/simulate"
+  train_real_labeled: "dataset/train/real/label"
+  train_real_unlabeled: "dataset/train/real/no-label"
+  test: "dataset/test"
+
+  # K折交叉验证
+  n_folds: 3
+
+  # 半监督配置
+  n_labeled_per_class: 10  # 每类有标签样本数 (K=5/10/15)
+
+# =============================================================================
+# 模型配置
+# =============================================================================
+model:
+  # 骨干网络: convnext_tiny, resnet50, efficientnet_b3
+  backbone: "convnext_tiny"
+
+  # 类别数
+  num_classes: 4
+
+  # 是否使用预训练权重
+  pretrained: true
+
+  # Dropout率
+  dropout_rate: 0.1
+
+# =============================================================================
+# 训练配置
+# =============================================================================
+training:
+  # 批次大小
+  batch_size: 32
+  batch_size_labeled: 8
+  batch_size_unlabeled: 24
+
+  # 训练轮次
+  epochs: 100
+
+  # 学习率
+  lr: 1.0e-4
+  lr_finetune: 1.0e-5
+
+  # 优化器
+  optimizer:
+    type: "AdamW"
+    weight_decay: 1.0e-4
+    betas: [0.9, 0.999]
+
+  # 学习率调度
+  scheduler:
+    type: "cosine"
+    eta_min: 1.0e-6
+    T_max: 100  # 与epochs相同
+
+  # 早停
+  early_stopping:
+    enabled: true
+    patience: 15
+    mode: "min"  # 监控验证损失
+
+  # 标签平滑
+  label_smoothing: 0.1
+
+  # 梯度裁剪
+  gradient_clip_norm: 1.0
+
+  # 数据加载
+  num_workers: 4
+  pin_memory: true
+
+# =============================================================================
+# 半监督配置
+# =============================================================================
+semi_supervised:
+  # 伪标签置信度阈值
+  confidence_threshold: 0.9
+
+  # EMA系数 (Mean Teacher)
+  ema_alpha: 0.999
+
+  # 损失权重
+  lambda_source: 1.0      # 源域损失权重
+  lambda_target: 1.0      # 目标域有标签损失权重
+  lambda_consistency: 1.0 # 一致性损失权重
+  lambda_pseudo: 1.0      # 伪标签损失权重
+
+  # Warm-up轮次
+  warmup_epochs: 10
+
+# =============================================================================
+# 数据增强配置
+# =============================================================================
+augmentation:
+  # 弱增强 (用于伪标签生成)
+  weak:
+    enabled: true
+    time_shift_ratio: 0.05
+    freq_shift_ratio: 0.05
+    amplitude_scale: 0.1
+    noise_std: 0.01
+
+  # 强增强 (用于一致性训练)
+  strong:
+    enabled: true
+    time_shift_ratio: 0.10
+    freq_shift_ratio: 0.10
+    amplitude_scale: 0.2
+    noise_std: 0.05
+
+# =============================================================================
+# 信号处理配置
+# =============================================================================
+signal:
+  # 标准化方法: zscore, minmax, robust
+  normalize_method: "zscore"
+
+  # 去除直流分量
+  remove_dc: true
+
+  # 小波变换参数
+  wavelet:
+    name: "cmor1.5-1.0"  # Morlet小波
+    n_freqs: 224        # 频率分辨率
+    min_freq: 1000      # 1kHz
+    max_freq: 30000     # 30kHz
+
+  # 尺寸处理方法: temporal_segment, bilinear, adaptive_avg, block_max
+  resize_method: "temporal_segment"
+  output_size: 224
+
+  # 转换为3通道 (预训练模型需要)
+  to_rgb: true
+
+# =============================================================================
+# 混合精度训练
+# =============================================================================
+amp:
+  enabled: true
+
+# =============================================================================
+# 日志配置
+# =============================================================================
+logging:
+  # 打印频率
+  print_freq: 10
+
+  # 保存频率
+  save_freq: 5
+
+  # TensorBoard (可选)
+  tensorboard: false
+
+# =============================================================================
+# 评估配置
+# =============================================================================
+evaluation:
+  # 评估指标
+  metrics:
+    - accuracy
+    - macro_precision
+    - macro_recall
+    - macro_f1
+    - weighted_f1
+
+  # 保存预测结果
+  save_predictions: true
+
+  # 生成混淆矩阵
+  confusion_matrix: true
+
+  # 按边界条件分桶统计
+  boundary_bucketing: true
+
+# =============================================================================
+# 类别名称
+# =============================================================================
+class_names:
+  - "Delamination"
+  - "Void"
+  - "Honeycomb"
+  - "Dense"

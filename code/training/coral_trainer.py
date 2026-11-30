@@ -1,21 +1,36 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+CORAL 显式域对齐训练器。
+
+第五章补充基线流程：
+    Source-only 初始化 -> Ds + Dt^l 联合监督 + CORAL 特征对齐 -> Dt^test 评估
+"""
+
 from __future__ import annotations
+
 import csv
 import json
 import logging
 from itertools import cycle
 from pathlib import Path
 from typing import Dict, List, Optional
+
 import numpy as np
 import torch
+
 from losses.classification_loss import ClassificationLoss
 from losses.domain_alignment_loss import CoralLoss
 from models.backbones import BACKBONE_NAMES, Classifier
 from training.base_trainer import EarlyStopping
 from training.finetune_trainer import FineTuneTrainer
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
 class CoralTrainer(FineTuneTrainer):
+    """CORAL 显式域对齐训练器。"""
 
     def _get_domain_cfg(self) -> Dict:
         return self.config.get('domain_adaptation', {})
@@ -34,6 +49,7 @@ class CoralTrainer(FineTuneTrainer):
         override = domain_cfg.get('steps_per_epoch')
         if override is not None:
             return int(override)
+
         mode = domain_cfg.get('steps_per_epoch_mode', 'source_dominant')
         if mode == 'target_only':
             return len(target_loader)
@@ -46,7 +62,15 @@ class CoralTrainer(FineTuneTrainer):
             return
         csv_path = self.log_dir / 'coral_epoch_stats.csv'
         json_path = self.log_dir / 'coral_epoch_stats.json'
-        fieldnames = ['epoch', 'lambda_c', 'train_loss', 'supervised_acc', 'source_loss', 'target_labeled_loss', 'coral_loss']
+        fieldnames = [
+            'epoch',
+            'lambda_c',
+            'train_loss',
+            'supervised_acc',
+            'source_loss',
+            'target_labeled_loss',
+            'coral_loss',
+        ]
         with open(csv_path, 'w', newline='') as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
@@ -54,68 +78,93 @@ class CoralTrainer(FineTuneTrainer):
         with open(json_path, 'w') as f:
             json.dump(rows, f, indent=2)
 
-    def fit_coral(self, model: Classifier, source_loader, target_loader, val_loader, num_epochs: int) -> None:
+    def fit_coral(self,
+                  model: Classifier,
+                  source_loader,
+                  target_loader,
+                  val_loader,
+                  num_epochs: int) -> None:
         model = model.to(self.device)
         optimizer = self.build_optimizer(model)
         scheduler = self.build_scheduler(optimizer, num_epochs)
         clip_norm = self.config.get('training', {}).get('gradient_clip_norm', 1.0)
         label_smoothing = self.config.get('training', {}).get('label_smoothing', 0.0)
+
         supervised_loss_fn = ClassificationLoss(label_smoothing=label_smoothing)
         coral_loss_fn = CoralLoss()
+
         early_cfg = self.config.get('training', {}).get('early_stopping', {})
         early_stopping = None
         if early_cfg.get('enabled', True):
-            early_stopping = EarlyStopping(patience=int(early_cfg.get('patience', 10)), mode=early_cfg.get('mode', 'max'))
+            early_stopping = EarlyStopping(
+                patience=int(early_cfg.get('patience', 10)),
+                mode=early_cfg.get('mode', 'max'),
+            )
         monitor = early_cfg.get('monitor', 'val_f1')
         lambda_t = float(self._get_domain_cfg().get('lambda_t', 1.1))
         history_rows: List[Dict] = []
+
         if len(source_loader) == 0 or len(target_loader) == 0:
             raise ValueError('CORAL 训练加载器为空，无法开始训练')
+
         logger.info(f'开始 CORAL 训练: epochs={num_epochs}')
-        logger.info(f'CORAL loader步数 | source={len(source_loader)} | target_labeled={len(target_loader)}')
+        logger.info(
+            f'CORAL loader步数 | source={len(source_loader)} | target_labeled={len(target_loader)}'
+        )
+
         for epoch in range(self.start_epoch, num_epochs + 1):
             model.train()
             lambda_c = self._compute_lambda_c(epoch)
             source_iter = cycle(source_loader)
             target_iter = cycle(target_loader)
             n_steps = self._compute_steps_per_epoch(source_loader, target_loader)
+
             total_loss_sum = 0.0
             source_loss_sum = 0.0
             target_loss_sum = 0.0
             coral_loss_sum = 0.0
             supervised_correct = 0
             supervised_total = 0
+
             for _ in range(n_steps):
                 source_images, source_labels = next(source_iter)
                 target_images, target_labels = next(target_iter)
+
                 source_images = source_images.to(self.device, non_blocking=True)
                 source_labels = source_labels.to(self.device, non_blocking=True)
                 target_images = target_images.to(self.device, non_blocking=True)
                 target_labels = target_labels.to(self.device, non_blocking=True)
+
                 optimizer.zero_grad()
+
                 with torch.amp.autocast('cuda', enabled=self.use_amp):
                     source_logits = model(source_images)
                     target_logits = model(target_images)
                     source_features = model.get_features(source_images)
                     target_features = model.get_features(target_images)
+
                     loss_s = supervised_loss_fn(source_logits, source_labels)
                     loss_t = supervised_loss_fn(target_logits, target_labels)
                     loss_c = coral_loss_fn(source_features.float(), target_features.float())
                     total_loss = loss_s + lambda_t * loss_t + lambda_c * loss_c
+
                 self.scaler.scale(total_loss).backward()
                 self.scaler.unscale_(optimizer)
                 torch.nn.utils.clip_grad_norm_(model.parameters(), clip_norm)
                 self.scaler.step(optimizer)
                 self.scaler.update()
+
                 total_loss_sum += float(total_loss.item())
                 source_loss_sum += float(loss_s.item())
                 target_loss_sum += float(loss_t.item())
                 coral_loss_sum += float(loss_c.item())
+
                 source_preds = source_logits.argmax(dim=-1)
                 target_preds = target_logits.argmax(dim=-1)
                 supervised_correct += int((source_preds == source_labels).sum().item())
                 supervised_correct += int((target_preds == target_labels).sum().item())
                 supervised_total += int(source_labels.numel() + target_labels.numel())
+
             val_result = self.evaluate(model, val_loader)
             val_loss = float(val_result['loss'])
             val_metrics = val_result['metrics']
@@ -123,81 +172,218 @@ class CoralTrainer(FineTuneTrainer):
             val_f1 = float(val_metrics['macro_f1'])
             current_lr = optimizer.param_groups[0]['lr']
             scheduler.step()
+
             train_loss = total_loss_sum / max(n_steps, 1)
             supervised_acc = supervised_correct / max(supervised_total, 1)
-            row = {'epoch': epoch, 'lambda_c': lambda_c, 'train_loss': train_loss, 'supervised_acc': supervised_acc, 'source_loss': source_loss_sum / max(n_steps, 1), 'target_labeled_loss': target_loss_sum / max(n_steps, 1), 'coral_loss': coral_loss_sum / max(n_steps, 1)}
+            row = {
+                'epoch': epoch,
+                'lambda_c': lambda_c,
+                'train_loss': train_loss,
+                'supervised_acc': supervised_acc,
+                'source_loss': source_loss_sum / max(n_steps, 1),
+                'target_labeled_loss': target_loss_sum / max(n_steps, 1),
+                'coral_loss': coral_loss_sum / max(n_steps, 1),
+            }
             history_rows.append(row)
-            self.training_logger.log_epoch(epoch=epoch, lr=current_lr, train_loss=train_loss, train_acc=supervised_acc, val_loss=val_loss, val_acc=val_acc, val_f1=val_f1)
+
+            self.training_logger.log_epoch(
+                epoch=epoch,
+                lr=current_lr,
+                train_loss=train_loss,
+                train_acc=supervised_acc,
+                val_loss=val_loss,
+                val_acc=val_acc,
+                val_f1=val_f1,
+            )
+
             if val_f1 > self.best_val_f1:
                 self.best_val_f1 = val_f1
                 self.save_checkpoint(model, optimizer, scheduler, epoch, val_loss, val_f1, val_metrics, 'best_f1', 0)
+
             if val_loss < self.best_val_loss:
                 self.best_val_loss = val_loss
                 self.save_checkpoint(model, optimizer, scheduler, epoch, val_loss, val_f1, val_metrics, 'best_loss', 0)
+
             save_freq = self.config.get('logging', {}).get('save_freq', 5)
             if epoch % save_freq == 0 or epoch == num_epochs:
                 self.save_checkpoint(model, optimizer, scheduler, epoch, val_loss, val_f1, val_metrics, 'last', 0)
+
             if early_stopping is not None:
                 monitor_value = val_f1 if monitor == 'val_f1' else val_loss
                 if early_stopping.step(monitor_value):
                     logger.info(f'CORAL 早停触发于 epoch {epoch}')
                     break
+
         self.training_logger.save_json()
         self.training_logger.plot_learning_curves()
         self._save_epoch_history(history_rows)
         logger.info(f'CORAL 训练完成，最佳 Val F1: {self.best_val_f1:.4f}')
 
-    def save_summary(self, train_indices: np.ndarray, val_indices: np.ndarray, source_indices: np.ndarray, test_metrics: Dict, n_labeled_per_class: int, split_seed: int, shot_seed: int) -> None:
+    def save_summary(self,
+                     train_indices: np.ndarray,
+                     val_indices: np.ndarray,
+                     source_indices: np.ndarray,
+                     test_metrics: Dict,
+                     n_labeled_per_class: int,
+                     split_seed: int,
+                     shot_seed: int) -> None:
         domain_cfg = self._get_domain_cfg()
-        summary = {'setup': {'backbone': self.config.get('model', {}).get('backbone', 'resnet50'), 'n_labeled_per_class': int(n_labeled_per_class), 'split_seed': int(split_seed), 'shot_seed': int(shot_seed), 'source_train_samples': int(len(source_indices)), 'target_train_samples': int(len(train_indices)), 'val_samples': int(len(val_indices))}, 'coral': {'lambda_t': float(domain_cfg.get('lambda_t', 1.1)), 'lambda_c': float(domain_cfg.get('lambda_c', 0.1)), 'warmup_epochs': int(domain_cfg.get('warmup_epochs', 5)), 'steps_per_epoch_mode': str(domain_cfg.get('steps_per_epoch_mode', 'source_dominant'))}, 'val_summary': {'best_val_f1': float(self.best_val_f1), 'best_val_loss': float(self.best_val_loss)}, 'test_summary': {key: float(value) for key, value in test_metrics.items() if key != 'boundary_metrics_path'}}
+        summary = {
+            'setup': {
+                'backbone': self.config.get('model', {}).get('backbone', 'resnet50'),
+                'n_labeled_per_class': int(n_labeled_per_class),
+                'split_seed': int(split_seed),
+                'shot_seed': int(shot_seed),
+                'source_train_samples': int(len(source_indices)),
+                'target_train_samples': int(len(train_indices)),
+                'val_samples': int(len(val_indices)),
+            },
+            'coral': {
+                'lambda_t': float(domain_cfg.get('lambda_t', 1.1)),
+                'lambda_c': float(domain_cfg.get('lambda_c', 0.1)),
+                'warmup_epochs': int(domain_cfg.get('warmup_epochs', 5)),
+                'steps_per_epoch_mode': str(domain_cfg.get('steps_per_epoch_mode', 'source_dominant')),
+            },
+            'val_summary': {
+                'best_val_f1': float(self.best_val_f1),
+                'best_val_loss': float(self.best_val_loss),
+            },
+            'test_summary': {
+                key: float(value)
+                for key, value in test_metrics.items()
+                if key != 'boundary_metrics_path'
+            },
+        }
         if 'boundary_metrics_path' in test_metrics:
             summary['test_summary']['boundary_metrics_path'] = test_metrics['boundary_metrics_path']
         with open(self.exp_dir / 'summary.json', 'w') as f:
             json.dump(summary, f, indent=2)
 
-    def run(self, data_root: str, num_epochs: int=40, backbone: str='resnet50', n_labeled_per_class: int=10, val_samples_per_class: int=6, split_seed: int=42, seed: int=42, init_checkpoint: Optional[str]=None, max_test_samples_per_class: Optional[int]=None, max_source_samples_per_class: Optional[int]=None) -> Dict:
+    def run(self,
+            data_root: str,
+            num_epochs: int = 40,
+            backbone: str = 'resnet50',
+            n_labeled_per_class: int = 10,
+            val_samples_per_class: int = 6,
+            split_seed: int = 42,
+            seed: int = 42,
+            init_checkpoint: Optional[str] = None,
+            max_test_samples_per_class: Optional[int] = None,
+            max_source_samples_per_class: Optional[int] = None) -> Dict:
         if backbone not in BACKBONE_NAMES:
             raise ValueError(f'未知骨干网络: {backbone}')
+
         torch.manual_seed(seed)
         np.random.seed(seed)
-        logger.info(f'CORAL 启动 | backbone={backbone} | seed={seed} | K={n_labeled_per_class} | split_seed={split_seed}')
+
+        logger.info(
+            f'CORAL 启动 | backbone={backbone} | seed={seed} | '
+            f'K={n_labeled_per_class} | split_seed={split_seed}'
+        )
         logger.info(f'图像处理参数: {self._get_processor_kwargs()}')
-        init_checkpoint = self.validate_init_checkpoint(init_checkpoint or self.config.get('model', {}).get('init_checkpoint'))
+        init_checkpoint = self.validate_init_checkpoint(
+            init_checkpoint or self.config.get('model', {}).get('init_checkpoint')
+        )
+
         source_train_dataset = self.build_simulation_dataset(data_root, augment=True)
         target_train_dataset = self.build_real_labeled_dataset(data_root, augment=True)
         val_dataset = self.build_real_labeled_dataset(data_root, augment=False)
         test_dataset = self.build_real_test_dataset(data_root)
+
         target_labels = self.collect_labels(val_dataset)
-        val_indices, pool_indices = self.split_validation_pool(labels=target_labels, val_samples_per_class=val_samples_per_class, split_seed=split_seed)
-        train_indices = self.select_k_shot_indices(labels=target_labels, pool_indices=pool_indices, n_labeled_per_class=n_labeled_per_class, seed=seed)
+        val_indices, pool_indices = self.split_validation_pool(
+            labels=target_labels,
+            val_samples_per_class=val_samples_per_class,
+            split_seed=split_seed,
+        )
+        train_indices = self.select_k_shot_indices(
+            labels=target_labels,
+            pool_indices=pool_indices,
+            n_labeled_per_class=n_labeled_per_class,
+            seed=seed,
+        )
+
         source_labels = self.collect_labels(source_train_dataset)
         source_indices = self.select_balanced_indices(source_labels, max_source_samples_per_class, seed)
+
         test_labels = self.collect_labels(test_dataset)
         base_test_indices = self.select_balanced_indices(test_labels, max_test_samples_per_class, seed)
         if len(base_test_indices) == len(test_dataset):
             base_test_indices = None
+
         active_real_files = [val_dataset.files[i] for i in sorted(set(train_indices.tolist() + val_indices.tolist()))]
         active_source_files = [source_train_dataset.files[i] for i in source_indices.tolist()]
         if base_test_indices is None:
             test_cache_files = list(test_dataset.files)
         else:
             test_cache_files = [test_dataset.files[i] for i in base_test_indices.tolist()]
+
         self.prepare_image_cache(data_root, active_source_files, description='coral_source_active_set')
         self.prepare_image_cache(data_root, active_real_files, description='coral_target_train_val_active_set')
         self.prepare_image_cache(data_root, test_cache_files, description='real_test_eval_set')
-        self.save_split_manifest(dataset=val_dataset, labels=target_labels, train_indices=train_indices, val_indices=val_indices, split_seed=split_seed, shot_seed=seed, n_labeled_per_class=n_labeled_per_class)
+
+        self.save_split_manifest(
+            dataset=val_dataset,
+            labels=target_labels,
+            train_indices=train_indices,
+            val_indices=val_indices,
+            split_seed=split_seed,
+            shot_seed=seed,
+            n_labeled_per_class=n_labeled_per_class,
+        )
+
         source_loader = self.build_loader(source_train_dataset, source_indices, shuffle=True, drop_last=False)
         target_loader = self.build_loader(target_train_dataset, train_indices, shuffle=True, drop_last=False)
         val_loader = self.build_loader(val_dataset, val_indices, shuffle=False, drop_last=False)
         test_loader = self.build_test_loader(test_dataset, indices=base_test_indices)
-        model = Classifier(backbone_name=backbone, num_classes=self.config.get('model', {}).get('num_classes', 4), pretrained=False if init_checkpoint is not None else self.config.get('model', {}).get('pretrained', True))
+
+        model = Classifier(
+            backbone_name=backbone,
+            num_classes=self.config.get('model', {}).get('num_classes', 4),
+            pretrained=(
+                False if init_checkpoint is not None
+                else self.config.get('model', {}).get('pretrained', True)
+            ),
+        )
         self.load_init_checkpoint(model, init_checkpoint)
-        n_params = sum((p.numel() for p in model.parameters())) / 1000000.0
+        n_params = sum(p.numel() for p in model.parameters()) / 1e6
         logger.info(f'模型参数量: {n_params:.1f}M')
-        self.fit_coral(model=model, source_loader=source_loader, target_loader=target_loader, val_loader=val_loader, num_epochs=num_epochs)
+
+        self.fit_coral(
+            model=model,
+            source_loader=source_loader,
+            target_loader=target_loader,
+            val_loader=val_loader,
+            num_epochs=num_epochs,
+        )
+
         best_ckpt = self.ckpt_dir / 'best_f1.pth'
-        eval_model = Classifier(backbone_name=backbone, num_classes=self.config.get('model', {}).get('num_classes', 4), pretrained=False)
-        test_metrics = self.run_final_evaluation(model=eval_model, test_loader=test_loader, ckpt_path=str(best_ckpt), class_names=self.config.get('class_names'))
-        self.save_summary(train_indices=train_indices, val_indices=val_indices, source_indices=source_indices, test_metrics=test_metrics, n_labeled_per_class=n_labeled_per_class, split_seed=split_seed, shot_seed=seed)
+        eval_model = Classifier(
+            backbone_name=backbone,
+            num_classes=self.config.get('model', {}).get('num_classes', 4),
+            pretrained=False,
+        )
+        test_metrics = self.run_final_evaluation(
+            model=eval_model,
+            test_loader=test_loader,
+            ckpt_path=str(best_ckpt),
+            class_names=self.config.get('class_names'),
+        )
+
+        self.save_summary(
+            train_indices=train_indices,
+            val_indices=val_indices,
+            source_indices=source_indices,
+            test_metrics=test_metrics,
+            n_labeled_per_class=n_labeled_per_class,
+            split_seed=split_seed,
+            shot_seed=seed,
+        )
         logger.info(f'CORAL 完成，结果已保存到: {self.exp_dir}')
-        return {'train_indices': train_indices, 'val_indices': val_indices, 'source_indices': source_indices, 'test_metrics': test_metrics}
+
+        return {
+            'train_indices': train_indices,
+            'val_indices': val_indices,
+            'source_indices': source_indices,
+            'test_metrics': test_metrics,
+        }

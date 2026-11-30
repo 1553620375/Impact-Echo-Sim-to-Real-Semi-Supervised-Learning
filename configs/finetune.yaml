@@ -1,60 +1,125 @@
+# 默认配置文件
+# 冲击回波缺陷识别 - Fine-tune 训练
+
+# =============================================================================
+# 实验配置
+# =============================================================================
 experiment:
-  name: finetune
+  name: "finetune"
   seed: 42
+  description: "ResNet50 Fine-tune on labeled real data"
+
+# =============================================================================
+# 数据配置
+# =============================================================================
 data:
-  root_dir: .
-  train_simulate: dataset/train/simulate
-  train_real_labeled: dataset/train/real/label
-  train_real_unlabeled: dataset/train/real/no-label
-  test: dataset/test
+  # 数据根目录
+  root_dir: "."  # 相对于项目根目录
+
+  # 数据子目录
+  train_simulate: "dataset/train/simulate"
+  train_real_labeled: "dataset/train/real/label"
+  train_real_unlabeled: "dataset/train/real/no-label"
+  test: "dataset/test"
+
+  # 与后续半监督实验共享的固定拆分
   n_folds: 3
   n_labeled_per_class: 10
   val_samples_per_class: 6
   split_seed: 42
+
+# =============================================================================
+# 模型配置
+# =============================================================================
 model:
-  backbone: resnet50
+  # 第五章主 backbone
+  backbone: "resnet50"
+
+  # 类别数
   num_classes: 4
+
+  # 初始化策略：加载 source-only 预训练权重
   pretrained: true
-  init_checkpoint: ''
+  init_checkpoint: ""
+
+  # Dropout率
   dropout_rate: 0.1
+
+# =============================================================================
+# 训练配置
+# =============================================================================
 training:
+  # 批次大小
   batch_size: 16
   batch_size_labeled: 8
   batch_size_unlabeled: 24
+
+  # 训练轮次
   epochs: 40
-  lr: 1.0e-05
-  lr_finetune: 1.0e-05
+
+  # 学习率
+  lr: 1.0e-5
+  lr_finetune: 1.0e-5
+
+  # 优化器
   optimizer:
-    type: AdamW
-    weight_decay: 0.0001
-    betas:
-    - 0.9
-    - 0.999
+    type: "AdamW"
+    weight_decay: 1.0e-4
+    betas: [0.9, 0.999]
+
+  # 学习率调度
   scheduler:
-    type: cosine
-    eta_min: 1.0e-06
+    type: "cosine"
+    eta_min: 1.0e-6
     T_max: 40
+
+  # 早停
   early_stopping:
     enabled: true
     patience: 10
-    mode: max
-    monitor: val_f1
+    mode: "max"  # 监控验证集 macro_f1
+    monitor: "val_f1"
+
+  # 标签平滑
   label_smoothing: 0.0
+
+  # 梯度裁剪
   gradient_clip_norm: 1.0
+
+  # 数据加载
   num_workers: 4
   pin_memory: true
+
+# =============================================================================
+# 预处理缓存配置
+# =============================================================================
 cache:
   enabled: true
-  root_dir: dataset_cache
-  namespace: finetune
+  root_dir: "dataset_cache"
+  namespace: "finetune"
+
+# =============================================================================
+# 半监督配置
+# =============================================================================
 semi_supervised:
+  # 伪标签置信度阈值
   confidence_threshold: 0.9
+
+  # EMA系数 (Mean Teacher)
   ema_alpha: 0.999
+
+  # 损失权重
   lambda_source: 1.0
   lambda_target: 1.0
   lambda_consistency: 1.0
   lambda_pseudo: 1.0
+
+  # Warm-up轮次
   warmup_epochs: 10
+
+# =============================================================================
+# 数据增强配置
+# =============================================================================
 augmentation:
   finetune:
     enabled: true
@@ -62,49 +127,84 @@ augmentation:
     freq_shift_ratio: 0.0
     amplitude_scale: 0.05
     noise_std: 0.005
+
+  # 预留给半监督阶段使用
   weak:
     enabled: true
     time_shift_ratio: 0.05
     freq_shift_ratio: 0.05
     amplitude_scale: 0.1
     noise_std: 0.01
+
   strong:
     enabled: true
-    time_shift_ratio: 0.1
-    freq_shift_ratio: 0.1
+    time_shift_ratio: 0.10
+    freq_shift_ratio: 0.10
     amplitude_scale: 0.2
     noise_std: 0.05
+
+# =============================================================================
+# 信号处理配置
+# =============================================================================
 signal:
-  normalize_method: zscore
+  # 标准化方法: zscore, minmax, robust
+  normalize_method: "zscore"
+
+  # 去除直流分量
   remove_dc: true
+
+  # 小波变换参数
   wavelet:
-    name: cmor1.5-1.0
+    name: "cmor1.5-1.0"
     n_freqs: 224
     min_freq: 1000
     max_freq: 30000
-  resize_method: block_max
+
+  # 尺寸处理方法：必须与 source-only 保持一致
+  resize_method: "block_max"
   output_size: 224
-  spectrum_type: amplitude
+
+  # 谱类型：由CWT对比实验确定
+  spectrum_type: "amplitude"
+
+  # 转换为3通道 (预训练模型需要)
   to_rgb: true
+
+# =============================================================================
+# 混合精度训练
+# =============================================================================
 amp:
   enabled: true
+
+# =============================================================================
+# 日志配置
+# =============================================================================
 logging:
   print_freq: 10
   save_freq: 5
   tensorboard: false
+
+# =============================================================================
+# 评估配置
+# =============================================================================
 evaluation:
   metrics:
-  - accuracy
-  - macro_precision
-  - macro_recall
-  - macro_f1
-  - weighted_f1
+    - accuracy
+    - macro_precision
+    - macro_recall
+    - macro_f1
+    - weighted_f1
+
   save_predictions: true
   save_prediction_metadata: true
   confusion_matrix: true
   boundary_bucketing: true
+
+# =============================================================================
+# 类别名称
+# =============================================================================
 class_names:
-- Delamination
-- Void
-- Honeycomb
-- Dense
+  - "Delamination"
+  - "Void"
+  - "Honeycomb"
+  - "Dense"

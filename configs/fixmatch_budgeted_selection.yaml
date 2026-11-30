@@ -1,12 +1,17 @@
+# 默认配置文件
+# 冲击回波缺陷识别 - FixMatch Budgeted Pseudo-label Selection
+
 experiment:
-  name: fixmatch_budgeted_selection
+  name: "fixmatch_budgeted_selection"
   seed: 42
+  description: "ResNet50 FixMatch with entropy + margin + budgeted pseudo-label selection"
+
 data:
-  root_dir: .
-  train_simulate: dataset/train/simulate
-  train_real_labeled: dataset/train/real/label
-  train_real_unlabeled: dataset/train/real/no-label
-  test: dataset/test
+  root_dir: "."
+  train_simulate: "dataset/train/simulate"
+  train_real_labeled: "dataset/train/real/label"
+  train_real_unlabeled: "dataset/train/real/no-label"
+  test: "dataset/test"
   n_labeled_per_class: 10
   val_samples_per_class: 6
   split_seed: 42
@@ -17,34 +22,34 @@ data:
     source_cache_limit: 1024
     target_labeled_cache_limit: 512
     unlabeled_cache_limit: 512
+
 model:
-  backbone: resnet50
+  backbone: "resnet50"
   num_classes: 4
   pretrained: true
-  init_checkpoint: ''
+  init_checkpoint: ""
   dropout_rate: 0.1
+
 training:
   batch_size: 16
   batch_size_source: 16
   batch_size_labeled: 8
   batch_size_unlabeled: 24
   epochs: 40
-  lr: 1.0e-05
+  lr: 1.0e-5
   optimizer:
-    type: AdamW
-    weight_decay: 0.0001
-    betas:
-    - 0.9
-    - 0.999
+    type: "AdamW"
+    weight_decay: 1.0e-4
+    betas: [0.9, 0.999]
   scheduler:
-    type: cosine
-    eta_min: 1.0e-06
+    type: "cosine"
+    eta_min: 1.0e-6
     T_max: 40
   early_stopping:
     enabled: true
     patience: 10
-    mode: max
-    monitor: val_f1
+    mode: "max"
+    monitor: "val_f1"
   label_smoothing: 0.0
   gradient_clip_norm: 1.0
   num_workers: 4
@@ -61,28 +66,31 @@ training:
     disable_persistent_workers: false
     force_num_workers_zero: false
     disable_amp: false
+
 cache:
   enabled: true
-  root_dir: dataset_cache
-  namespace: fixmatch_budgeted_selection
+  root_dir: "dataset_cache"
+  namespace: "fixmatch_budgeted_selection"
+
 semi_supervised:
   confidence_threshold: 0.95
   lambda_l: 1.1
   lambda_u: 1.0
   warmup_epochs: 10
-  steps_per_epoch_mode: max_target_unlabeled
+  steps_per_epoch_mode: "max_target_unlabeled"
   calibration_aware_selection:
     enabled: true
     apply_after_warmup: true
     selection_threshold: 0.95
-    entropy_weight: 1.0
-    margin_weight: 1.0
+    entropy_weight: 0.10
+    margin_weight: 0.10
     normalize_entropy: true
     budgeted_selection:
       enabled: true
       apply_after_warmup: true
       budget_ratio: 0.167
       min_kept: 1
+
 augmentation:
   fixmatch:
     weak:
@@ -97,37 +105,42 @@ augmentation:
       amplitude_scale: 0.12
       noise_std: 0.05
       window_jitter_ratio: 0.05
+
 signal:
-  normalize_method: zscore
+  normalize_method: "zscore"
   remove_dc: true
   wavelet:
-    name: cmor1.5-1.0
+    name: "cmor1.5-1.0"
     n_freqs: 224
     min_freq: 1000
     max_freq: 30000
-  resize_method: block_max
+  resize_method: "block_max"
   output_size: 224
-  spectrum_type: amplitude
+  spectrum_type: "amplitude"
   to_rgb: true
+
 amp:
   enabled: true
+
 logging:
   print_freq: 10
   save_freq: 5
   tensorboard: false
+
 evaluation:
   metrics:
-  - accuracy
-  - macro_precision
-  - macro_recall
-  - macro_f1
-  - weighted_f1
+    - accuracy
+    - macro_precision
+    - macro_recall
+    - macro_f1
+    - weighted_f1
   save_predictions: true
   save_prediction_metadata: true
   confusion_matrix: true
   boundary_bucketing: true
+
 class_names:
-- Delamination
-- Void
-- Honeycomb
-- Dense
+  - "Delamination"
+  - "Void"
+  - "Honeycomb"
+  - "Dense"

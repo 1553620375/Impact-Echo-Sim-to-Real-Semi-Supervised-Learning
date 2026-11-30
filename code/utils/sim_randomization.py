@@ -1,9 +1,32 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""模拟域轻量信号随机化。"""
+
 from __future__ import annotations
+
 import numpy as np
 
-class SimulationRandomizationLite:
 
-    def __init__(self, lowpass_prob: float=0.7, max_smoothing_kernel: int=9, decay_prob: float=0.8, decay_alpha_min: float=0.4, decay_alpha_max: float=1.2, tail_prob: float=0.7, tail_start_min: float=0.45, tail_start_max: float=0.7, tail_scale_min: float=0.2, tail_scale_max: float=0.8, drift_prob: float=0.6, drift_scale: float=0.03, noise_prob: float=0.8, noise_std_scale: float=0.03):
+class SimulationRandomizationLite:
+    """基于 A1 结论的轻量物理启发式信号随机化。"""
+
+    def __init__(
+        self,
+        lowpass_prob: float = 0.7,
+        max_smoothing_kernel: int = 9,
+        decay_prob: float = 0.8,
+        decay_alpha_min: float = 0.4,
+        decay_alpha_max: float = 1.2,
+        tail_prob: float = 0.7,
+        tail_start_min: float = 0.45,
+        tail_start_max: float = 0.7,
+        tail_scale_min: float = 0.2,
+        tail_scale_max: float = 0.8,
+        drift_prob: float = 0.6,
+        drift_scale: float = 0.03,
+        noise_prob: float = 0.8,
+        noise_std_scale: float = 0.03,
+    ):
         self.lowpass_prob = float(lowpass_prob)
         self.max_smoothing_kernel = int(max_smoothing_kernel)
         self.decay_prob = float(decay_prob)
@@ -55,7 +78,7 @@ class SimulationRandomizationLite:
         if np.random.rand() >= self.drift_prob:
             return signal
         n = len(signal)
-        std = max(float(np.std(signal)), 1e-06)
+        std = max(float(np.std(signal)), 1e-6)
         t = np.linspace(-1.0, 1.0, num=n, dtype=np.float32)
         slope = np.random.uniform(-self.drift_scale, self.drift_scale) * std
         intercept = np.random.uniform(-0.5 * self.drift_scale, 0.5 * self.drift_scale) * std
@@ -65,7 +88,7 @@ class SimulationRandomizationLite:
     def _noise(self, signal: np.ndarray) -> np.ndarray:
         if np.random.rand() >= self.noise_prob:
             return signal
-        std = max(float(np.std(signal)), 1e-06)
+        std = max(float(np.std(signal)), 1e-6)
         noise = np.random.normal(0.0, self.noise_std_scale * std, size=signal.shape).astype(np.float32)
         return (signal + noise).astype(np.float32)
 

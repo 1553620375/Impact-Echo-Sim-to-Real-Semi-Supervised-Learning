@@ -1,0 +1,140 @@
+# Traditional FixMatch backbone baseline.
+# This intentionally removes the two optimized components of the current main method:
+#   1. no Simulation Randomization Lite in source pretrain
+#   2. no Dense-capped / budgeted / calibration-aware pseudo-label selection
+
+experiment:
+  name: "backbone_baseline_fixmatch_plain_200_fast"
+  seed: 42
+  description: "Traditional FixMatch baseline for ConvNeXt/DenseNet/Swin, without randomization or dense-capped selection"
+
+data:
+  root_dir: "."
+  train_simulate: "dataset/train/simulate"
+  train_real_labeled: "dataset/train/real/label"
+  train_real_unlabeled: "dataset/train/real/no-label"
+  test: "dataset/test"
+  n_labeled_per_class: 5
+  val_samples_per_class: 6
+  split_seed: 42
+  fixmatch:
+    preload_source_raw: true
+    preload_target_labeled_raw: true
+    preload_unlabeled_raw: true
+    source_cache_limit: 20000
+    target_labeled_cache_limit: 2000
+    unlabeled_cache_limit: 2000
+
+model:
+  backbone: "resnet50"
+  num_classes: 4
+  pretrained: true
+  init_checkpoint: ""
+  dropout_rate: 0.1
+
+training:
+  batch_size: 16
+  batch_size_source: 16
+  batch_size_labeled: 8
+  batch_size_unlabeled: 24
+  eval_batch_size: 256
+  epochs: 200
+  lr: 1.0e-5
+  optimizer:
+    type: "AdamW"
+    weight_decay: 1.0e-4
+    betas: [0.9, 0.999]
+  scheduler:
+    type: "cosine"
+    eta_min: 1.0e-6
+    T_max: 200
+  early_stopping:
+    enabled: false
+    patience: 10
+    mode: "max"
+    monitor: "val_f1"
+  label_smoothing: 0.0
+  gradient_clip_norm: 1.0
+  num_workers: 16
+  pin_memory: true
+  dataloader:
+    prefetch_factor: 4
+  checkpoint_selection:
+    start_epoch: 21
+    extra_save_epochs: [40, 100, 150, 200]
+  reproducibility:
+    enabled: true
+    deterministic_algorithms: true
+    warn_only: true
+    cudnn_deterministic: true
+    cudnn_benchmark: false
+    allow_tf32: false
+    disable_persistent_workers: false
+    force_num_workers_zero: false
+    disable_amp: false
+
+cache:
+  enabled: true
+  root_dir: "dataset_cache"
+  namespace: "backbone_baseline_fixmatch_plain_200_fast"
+
+semi_supervised:
+  confidence_threshold: 0.95
+  lambda_l: 1.1
+  lambda_u: 1.0
+  warmup_epochs: 10
+  steps_per_epoch_mode: "max_target_unlabeled"
+
+augmentation:
+  fixmatch:
+    weak:
+      enabled: true
+      time_shift_ratio: 0.02
+      amplitude_scale: 0.05
+      noise_std: 0.02
+      window_jitter_ratio: 0.02
+    strong:
+      enabled: true
+      time_shift_ratio: 0.05
+      amplitude_scale: 0.12
+      noise_std: 0.05
+      window_jitter_ratio: 0.05
+
+signal:
+  normalize_method: "zscore"
+  remove_dc: true
+  wavelet:
+    name: "cmor1.5-1.0"
+    n_freqs: 224
+    min_freq: 1000
+    max_freq: 30000
+  resize_method: "block_max"
+  output_size: 224
+  spectrum_type: "amplitude"
+  to_rgb: true
+
+amp:
+  enabled: true
+
+logging:
+  print_freq: 10
+  save_freq: 10
+  tensorboard: false
+
+evaluation:
+  metrics:
+    - accuracy
+    - macro_precision
+    - macro_recall
+    - macro_f1
+    - weighted_f1
+  save_predictions: true
+  save_prediction_metadata: true
+  confusion_matrix: true
+  boundary_bucketing: true
+
+class_names:
+  - "Delamination"
+  - "Void"
+  - "Honeycomb"
+  - "Dense"
